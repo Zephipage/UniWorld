@@ -1,0 +1,4 @@
+*.mp4 -delta
+*.webp -delta
+*.pdf -delta
+*.woff2 -delta
