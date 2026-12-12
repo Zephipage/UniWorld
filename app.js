@@ -1,4 +1,4 @@
-/* UniWorld paper video */
+/* Showcase chapters */
 (() => {
   'use strict';
   const video = document.getElementById('paper-demo-video');
@@ -9,11 +9,18 @@
   let active = chapters[0];
   function syncChapter() {
     const time = video.currentTime;
-    const next = chapters[starts.findLastIndex(start => start <= time)];
-    if (!next || next === active) return;
-    active.removeAttribute('aria-current');
-    next.setAttribute('aria-current', 'true');
-    active = next;
+    const index = starts.findLastIndex(start => start <= time);
+    const next = chapters[index];
+    if (!next) return;
+    if (next !== active) {
+      active.removeAttribute('aria-current');
+      active.style.removeProperty('--played');
+      next.setAttribute('aria-current', 'true');
+      active = next;
+    }
+    const end = starts[index + 1] ?? video.duration;
+    const fraction = (time - starts[index]) / (end - starts[index]);
+    active.style.setProperty('--played', Math.min(1, fraction || 0));
   }
 
   chapters.forEach((button, index) => {
@@ -28,14 +35,37 @@
   video.addEventListener('timeupdate', syncChapter);
 })();
 
+/* The abstract's decorative contours sample a rolling surface in perspective. */
+(() => {
+  const field = document.querySelector('.depth-field');
+  if (!field) return;
+  const hill = x => Math.exp(-x * x);
+  const height = (x, z) => 126 + z * 138
+    - 111 * hill((x - 336 + 64 * z) / 83) * hill((z - .28) / .38)
+    - 74 * hill((x - 91 - 64 * z) / 94) * hill((z - .57) / .43)
+    + 12 * Math.sin(x / 32 + z * 5) + 7 * Math.cos(x / 21 - z * 4);
+
+  let drawing = '';
+  for (let row = 0; row <= 36; row++) {
+    let path = '';
+    for (let x = 0; x <= 480; x += 4) {
+      path += `${x},${height(x, row / 36).toFixed(1)} `;
+    }
+    const opacity = (.24 + .53 * Math.sin(row * Math.PI / 36)).toFixed(2);
+    drawing += `<polyline points="${path}" opacity="${opacity}"/>`;
+  }
+  for (const [x, row] of [[84, 12], [204, 25], [312, 9], [400, 28]]) {
+    const y = height(x, row / 36);
+    drawing += `<path d="M${x} ${y}V282" stroke-dasharray="2 5" opacity=".45"/>
+      <circle cx="${x}" cy="${y}" r="5" fill="#c7a45b" stroke="white" stroke-width="2"/>
+      <path d="M${x - 4} 282h8m-4 -4v8" opacity=".6"/>`;
+  }
+  field.innerHTML = drawing;
+})();
+
 /* UniWorld theme and synchronized Generated RGB / Depth comparison gallery */
 (() => {
   'use strict';
-  const payload = window.UNIWORLD_DEMOS;
-  if (!payload || !Array.isArray(payload.items)) return;
-
-  const allItems = payload.items;
-  const byId = new Map(allItems.map(it => [it.id, it]));
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -46,6 +76,8 @@
     simulation: 'Simulation',
     synthetic: 'Synthetic',
   };
+  const categoryOf = it => CAT_LABELS[it.category] || it.category;
+  const indexOfScene = it => `#${String(it.index).padStart(2, '0')}`;
 
   let activeCard = null;
   const icon = (name) => `<svg aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -62,65 +94,109 @@
     return `${m}:${String(r).padStart(2, '0')}`;
   };
 
-  // --- Sticky Header Theme & Mobile Nav ---
+  // Header, drawer and reading position
   const header = $('#site-header');
+  const hero = $('.hero');
   const menuToggle = $('#menu-toggle');
   const navigation = $('#navigation');
   const navLinks = $$('a', navigation);
+  const sections = navLinks.map(link => $(link.hash));
 
-  function closeMenu() {
-    navigation.classList.remove('is-open');
-    menuToggle.setAttribute('aria-expanded', 'false');
-    menuToggle.setAttribute('aria-label', 'Open navigation');
-  }
-  menuToggle?.addEventListener('click', () => {
-    const open = menuToggle.getAttribute('aria-expanded') !== 'true';
+  function setMenu(open) {
     menuToggle.setAttribute('aria-expanded', String(open));
     menuToggle.setAttribute('aria-label', open ? 'Close navigation' : 'Open navigation');
     navigation.classList.toggle('is-open', open);
+  }
+  menuToggle.addEventListener('click', () => setMenu(!navigation.classList.contains('is-open')));
+  document.addEventListener('click', event => {
+    if (navigation.classList.contains('is-open') && !menuToggle.contains(event.target)) setMenu(false);
   });
-  navLinks.forEach(a => a.addEventListener('click', closeMenu));
-  document.addEventListener('click', e => { if (header && !header.contains(e.target)) closeMenu(); });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape') closeMenu(); });
+  header.addEventListener('focusout', event => {
+    if (event.relatedTarget && !header.contains(event.relatedTarget)) setMenu(false);
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && navigation.classList.contains('is-open')) {
+      setMenu(false);
+      menuToggle.focus();
+    }
+  });
+  matchMedia('(max-width: 800px)').addEventListener('change', () => setMenu(false));
 
-  const sectionObserver = new IntersectionObserver(entries => {
-    entries.forEach(entry => {
-      if (!entry.isIntersecting) return;
-      navLinks.forEach(link => {
-        const active = link.hash === '#' + entry.target.id;
-        link.classList.toggle('active', active);
-        if (active) link.setAttribute('aria-current', 'location');
+  // Observe a narrow band below the header. Pixel margins keep it in the
+  // same place on portrait and landscape screens.
+  let sectionObserver;
+  function observeLocation() {
+    sectionObserver?.disconnect();
+    const y = Math.round(Math.max(header.offsetHeight + 10, innerHeight * .26));
+    sectionObserver = new IntersectionObserver(() => {
+      const current = sections.findLastIndex(section => section.getBoundingClientRect().top <= y + 1);
+      navLinks.forEach((link, i) => {
+        if (i === current) link.setAttribute('aria-current', 'location');
         else link.removeAttribute('aria-current');
       });
-    });
-  }, { rootMargin: '-20% 0px -65% 0px', threshold: 0 });
-  navLinks.forEach(link => { const sec = $(link.hash); if (sec) sectionObserver.observe(sec); });
-
-  let ticking = false;
-  function updateHeaderTheme() {
-    const hero = $('.hero');
-    header?.classList.toggle('is-dark', hero ? window.scrollY < hero.offsetHeight - 70 : false);
-    ticking = false;
+    }, { rootMargin: `-${y}px 0px ${y + 1 - innerHeight}px 0px` });
+    sections.forEach(section => sectionObserver.observe(section));
   }
-  window.addEventListener('scroll', () => {
-    if (!ticking) { ticking = true; requestAnimationFrame(updateHeaderTheme); }
-  }, { passive: true });
-  updateHeaderTheme();
+  if ('IntersectionObserver' in window) {
+    observeLocation();
+    window.addEventListener('resize', observeLocation);
+  }
 
-  // --- Hero Mosaic (always playing continuously, built strictly from the new demos) ---
+  let frame = 0;
+  function updateHeader() {
+    frame = 0;
+    const scrollable = document.documentElement.scrollHeight - innerHeight;
+    const progress = scrollable > 0 ? scrollY / scrollable : 0;
+    header.style.setProperty('--progress', Math.max(0, Math.min(1, progress)));
+    header.classList.toggle('is-dark', hero.getBoundingClientRect().bottom > header.offsetHeight + 1);
+  }
+  function scheduleHeaderUpdate() {
+    if (!frame) frame = requestAnimationFrame(updateHeader);
+  }
+  window.addEventListener('scroll', scheduleHeaderUpdate, { passive: true });
+  window.addEventListener('resize', scheduleHeaderUpdate);
+  if ('ResizeObserver' in window) new ResizeObserver(scheduleHeaderUpdate).observe(document.body);
+  updateHeader();
+
+  const entrance = 'IntersectionObserver' in window && new IntersectionObserver(entries => {
+    entries.forEach(({ target, isIntersecting }) => {
+      if (!isIntersecting) return;
+      entrance.unobserve(target);
+      if (!reducedMotion.matches) target.classList.add('entering');
+    });
+  });
+  if (entrance) {
+    $$('.section-heading, .abstract-card, .paper-theater, .collection-toolbar').forEach(el => entrance.observe(el));
+  }
+
+  const payload = window.UNIWORLD_DEMOS;
+  if (!payload || !Array.isArray(payload.items)) return;
+  const allItems = payload.items;
+  const byId = new Map(allItems.map(it => [it.id, it]));
+
+  // Each row repeats once for a seamless half-width translation.
   const heroIds = (payload.heroIds || []).filter(id => byId.has(id));
   const heroVideoIds = new Set(payload.heroVideoIds || []);
   const mosaic = $('#hero-mosaic');
-  if (mosaic && heroIds.length >= 4) {
+  if (mosaic && heroIds.length >= 8) {
+    const still = (category, index) => allItems.find(it => it.category === category && it.index === index)?.id;
+    const [street, bus, car, robot, arctic, ruins, lake, road] = heroIds;
+    const city = still('driving', 38);
+    const pagoda = still('human', 1);
+    const mountain = still('synthetic', 14);
+    const lanterns = still('human', 15);
     const rows = [
-      [heroIds[0], heroIds[1], heroIds[2], heroIds[3], heroIds[4 % heroIds.length]],
-      [heroIds[2], heroIds[5 % heroIds.length], heroIds[6 % heroIds.length], heroIds[0], heroIds[7 % heroIds.length]],
-      [heroIds[4 % heroIds.length], heroIds[7 % heroIds.length], heroIds[1], heroIds[6 % heroIds.length], heroIds[3]],
+      [bus, still('synthetic', 16), mountain, arctic, city, car],
+      [arctic, pagoda, robot, lake, lanterns, bus],
+      [street, ruins, bus, car, mountain, pagoda],
+      [lanterns, lake, road, city, still('driving', 33), street],
+      [mountain, car, pagoda, arctic, bus, road],
     ];
     rows.forEach((rowIds) => {
       const row = el('div', 'mosaic-row');
       [...rowIds, ...rowIds].forEach((id) => {
         const it = byId.get(id);
+        if (!it) return;
         const tile = el('div', 'mosaic-tile');
         const img = new Image();
         img.src = it.poster;
@@ -160,7 +236,7 @@
     }
   });
 
-  // Auto-release offscreen playing card to keep memory minimal across 200 demos
+  // Only keep a pair of decoders for the active, visible card.
   const cardVisibility = 'IntersectionObserver' in window
     ? new IntersectionObserver(entries => {
         for (const entry of entries) {
@@ -171,11 +247,10 @@
       }, { threshold: 0.02 })
     : null;
 
-  // --- Inline Scene Card: Video Timeline Scrubber + On-Stage Depth <-> Generated RGB Drag ---
+  // Synchronized RGB and depth comparison
   class SceneCard {
     constructor(item) {
       this.item = item;
-      this.playing = false;
       this.scrubbing = false;
       this.genVideo = null;
       this.depthVideo = null;
@@ -183,14 +258,10 @@
       this.duration = Math.max(0.1, Number(item.duration) || 1);
 
       this.root = el('article', 'scene-card');
-      this.root.dataset.fullGenerated = '';
-
-      const catName = CAT_LABELS[item.category] || item.category;
-      const title = `${catName} #${String(item.index).padStart(2, '0')}`;
-
-      // Header row: category & index only
+      this.title = `${categoryOf(item)} ${indexOfScene(item)}`;
       const heading = el('div', 'scene-heading');
-      const h3 = el('h3', '', title);
+      const h3 = el('h3', '', categoryOf(item));
+      h3.append(' ', el('span', '', indexOfScene(item)));
       heading.append(h3);
 
       // Stage: bottom layer = Conditioning Depth (poster + synced video), top clipped layer = Generated RGB (poster + synced video)
@@ -200,7 +271,7 @@
       const depthPoster = new Image();
       depthPoster.className = 'card-poster';
       depthPoster.src = item.depthPoster || item.poster;
-      depthPoster.alt = `Conditioning depth for ${title}`;
+      depthPoster.alt = `Conditioning depth for ${this.title}`;
       depthPoster.loading = 'lazy';
       depthPoster.decoding = 'async';
       this.depthLayer.append(depthPoster);
@@ -209,65 +280,54 @@
       const rgbPoster = new Image();
       rgbPoster.className = 'card-poster';
       rgbPoster.src = item.poster;
-      rgbPoster.alt = `Generated video preview for ${title}`;
+      rgbPoster.alt = `Generated video preview for ${this.title}`;
       rgbPoster.loading = 'lazy';
       rgbPoster.decoding = 'async';
       this.genLayer.append(rgbPoster);
 
       const divider = el('div', 'compare-divider');
+      divider.setAttribute('aria-hidden', 'true');
       const labels = el('div', 'stage-labels');
       labels.append(el('span', 'lbl-depth', 'Depth'), el('span', 'lbl-gen', 'Generated RGB'));
 
       this.launch = el('button', 'scene-launch');
       this.launch.type = 'button';
-      this.launch.setAttribute('aria-label', `Play ${title}`);
-      this.glyph = el('span', 'play-glyph', '▶');
-      this.glyph.setAttribute('aria-hidden', 'true');
-      this.launch.append(this.glyph);
+      this.launch.setAttribute('aria-description', 'Drag horizontally or use left and right arrows to compare depth and generated RGB.');
+      this.launch.addEventListener('keydown', event => {
+        if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+        event.preventDefault();
+        this.setSplit(this.split + (event.key === 'ArrowRight' ? 5 : -5));
+      });
 
-      // Click toggles play/pause; horizontal drag sweeps the Depth <-> Generated divider directly!
+      // Keep taps distinct from horizontal drags and let vertical swipes scroll.
       let dragStartX = 0;
-      let dragging = false;
       let moved = false;
-      const updateFromClientX = (clientX) => {
-        const rect = this.stage.getBoundingClientRect();
-        if (!rect.width) return;
-        const pct = ((clientX - rect.left) / rect.width) * 100;
-        this.setSplit(pct);
-      };
       this.launch.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0) return;
-        dragging = true;
+        if (!e.isPrimary || e.button !== 0) return;
         moved = false;
         dragStartX = e.clientX;
         this.launch.setPointerCapture(e.pointerId);
       });
       this.launch.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        if (!moved && Math.abs(e.clientX - dragStartX) > 5) moved = true;
-        if (moved) updateFromClientX(e.clientX);
+        if (!e.isPrimary || !this.launch.hasPointerCapture(e.pointerId)) return;
+        if (!moved && Math.abs(e.clientX - dragStartX) <= 5) return;
+        moved = true;
+        this.root.toggleAttribute('data-dragging', true);
+        const rect = this.stage.getBoundingClientRect();
+        this.setSplit(100 * (e.clientX - rect.left) / rect.width);
       });
-      const finishDrag = (e) => {
-        if (!dragging) return;
-        dragging = false;
-        if (this.launch.hasPointerCapture(e.pointerId)) {
-          this.launch.releasePointerCapture(e.pointerId);
-        }
-      };
-      this.launch.addEventListener('pointerup', finishDrag);
-      this.launch.addEventListener('pointercancel', finishDrag);
-      this.launch.addEventListener('click', () => {
-        if (moved) { moved = false; return; }
+      this.launch.addEventListener('lostpointercapture', () => this.root.removeAttribute('data-dragging'));
+      this.launch.addEventListener('click', event => {
+        if (moved && event.detail) return;
         this.toggle();
       });
 
       this.stage.append(this.depthLayer, this.genLayer, divider, labels, this.launch);
 
-      // Bottom control bar: Play/Pause + current time + Duration timeline scrubber + total duration
       const controls = el('div', 'scene-controls');
-      this.playBtn = el('button', 'ctrl-play', '▶');
+      this.playBtn = el('button', 'ctrl-play');
       this.playBtn.type = 'button';
-      this.playBtn.setAttribute('aria-label', `Play ${title}`);
+      this.setPlaying(false);
       this.playBtn.addEventListener('click', () => this.toggle());
 
       this.curTimeEl = el('span', 'ctrl-time', '0:00');
@@ -279,13 +339,20 @@
       this.range.max = String(this.duration);
       this.range.step = '0.04';
       this.range.value = '0';
-      this.range.setAttribute('aria-label', `Seek ${title}`);
+      this.range.setAttribute('aria-label', `Seek ${this.title}`);
 
-      const startScrub = () => { this.scrubbing = true; };
+      const startScrub = () => {
+        this.scrubbing = true;
+        if (this.playing) {
+          this.genVideo.pause();
+          this.depthVideo?.pause();
+        }
+      };
       const endScrub = () => {
         if (!this.scrubbing) return;
         this.scrubbing = false;
         this.seekTo(Number(this.range.value));
+        if (this.playing) this.playPair();
       };
       this.range.addEventListener('pointerdown', startScrub);
       this.range.addEventListener('pointerup', endScrub);
@@ -298,14 +365,17 @@
       controls.append(this.playBtn, this.curTimeEl, this.range, this.durTimeEl);
 
       this.root.append(heading, this.stage, controls);
-      this.setSplit(0);
+      this.setSplit(32);
     }
 
     setSplit(value) {
-      const depthPct = Math.max(0, Math.min(100, Number(value)));
-      this.root.style.setProperty('--split', `${depthPct}%`);
-      this.root.toggleAttribute('data-full-generated', depthPct <= 0.2);
-      this.root.toggleAttribute('data-full-depth', depthPct >= 99.8);
+      this.split = Math.max(0, Math.min(100, value));
+      const width = this.stage.clientWidth || 300;
+      this.root.style.setProperty('--split', `${this.split}%`);
+      this.root.toggleAttribute('data-full-generated', this.split === 0);
+      this.root.toggleAttribute('data-full-depth', this.split === 100);
+      this.root.toggleAttribute('data-hide-depth', width * this.split / 100 < 70);
+      this.root.toggleAttribute('data-hide-gen', width * (100 - this.split) / 100 < 118);
     }
 
     ensureVideos() {
@@ -348,29 +418,29 @@
       cardVisibility?.observe(this.stage);
     }
 
+    updateTimeline(seconds) {
+      const clock = fmtClock(seconds);
+      if (this.curTimeEl.textContent !== clock) this.curTimeEl.textContent = clock;
+      if (!this.scrubbing) this.range.value = String(seconds);
+      this.range.style.setProperty('--position', `${100 * seconds / this.duration}%`);
+    }
+
     seekTo(seconds) {
       this.ensureVideos();
       const target = Math.max(0, Math.min(seconds, this.duration));
-      this.curTimeEl.textContent = fmtClock(target);
-      if (!this.scrubbing) this.range.value = String(target);
+      this.updateTimeline(target);
       for (const v of [this.genVideo, this.depthVideo]) {
         if (!v) continue;
-        const apply = () => {
-          const cap = Number.isFinite(v.duration) && v.duration > 0 ? Math.max(0, v.duration - 0.02) : target;
-          v.currentTime = Math.min(target, cap);
-        };
-        if (v.readyState >= 1) apply();
-        else v.addEventListener('loadedmetadata', apply, { once: true });
+        // Assigning currentTime before metadata sets the initial playback position.
+        const duration = Number.isFinite(v.duration) ? v.duration : this.duration;
+        v.currentTime = Math.min(target, duration - .02);
       }
     }
 
     syncLoop() {
-      if (!this.playing || !this.genVideo) return;
+      if (!this.playing || this.scrubbing || !this.genVideo) return;
       const t = this.genVideo.currentTime || 0;
-      if (!this.scrubbing) {
-        this.range.value = String(Math.min(t, this.duration));
-        this.curTimeEl.textContent = fmtClock(t);
-      }
+      this.updateTimeline(t);
       if (this.depthVideo && this.depthVideo.readyState >= 2 && !this.depthVideo.seeking) {
         if (Math.abs(this.depthVideo.currentTime - t) > 0.06) {
           this.depthVideo.currentTime = t;
@@ -379,46 +449,49 @@
       this.rafId = requestAnimationFrame(() => this.syncLoop());
     }
 
-    async toggle() {
+    setPlaying(playing) {
+      this.playing = playing;
+      this.root.toggleAttribute('data-playing', playing);
+      const label = `${playing ? 'Pause' : 'Play'} ${this.title}`;
+      this.playBtn.innerHTML = icon(playing ? 'pause' : 'play');
+      this.launch.setAttribute('aria-label', label);
+      this.playBtn.setAttribute('aria-label', label);
+    }
+
+    toggle() {
       if (this.playing) {
         this.pause();
         return;
       }
       this.ensureVideos();
 
-      this.playing = true;
-      this.root.setAttribute('data-playing', '');
-      this.glyph.textContent = '❚❚';
-      this.playBtn.textContent = '❚❚';
-      this.launch.setAttribute('aria-label', `Pause ${this.item.id}`);
-      this.playBtn.setAttribute('aria-label', `Pause ${this.item.id}`);
+      this.setPlaying(true);
+      this.playPair();
+    }
 
+    async playPair() {
+      const request = Promise.all([this.genVideo.play(), this.depthVideo?.play()]);
+      this.playRequest = request;
       try {
-        const tasks = [this.genVideo.play()];
-        if (this.depthVideo) {
-          if (this.genVideo.readyState >= 1) this.depthVideo.currentTime = this.genVideo.currentTime;
-          tasks.push(this.depthVideo.play());
-        }
-        await Promise.allSettled(tasks);
-        if (this.playing) this.syncLoop();
+        await request;
+        if (request !== this.playRequest) return;
+        cancelAnimationFrame(this.rafId);
+        this.syncLoop();
       } catch {
-        this.pause();
+        if (request === this.playRequest && !this.scrubbing) this.pause();
       }
     }
 
     pause() {
-      this.playing = false;
+      this.playRequest = null;
+      this.setPlaying(false);
       if (this.rafId !== null) {
         cancelAnimationFrame(this.rafId);
         this.rafId = null;
       }
       this.genVideo?.pause();
       this.depthVideo?.pause();
-      this.root.removeAttribute('data-playing');
-      this.glyph.textContent = '▶';
-      this.playBtn.textContent = '▶';
-      this.launch.setAttribute('aria-label', `Play ${this.item.id}`);
-      this.playBtn.setAttribute('aria-label', `Play ${this.item.id}`);
+      if (this.genVideo && this.depthVideo) this.depthVideo.currentTime = this.genVideo.currentTime;
     }
 
     release() {
@@ -435,13 +508,12 @@
       }
       this.genVideo = null;
       this.depthVideo = null;
-      this.range.value = '0';
-      this.curTimeEl.textContent = '0:00';
+      this.updateTimeline(0);
       if (activeCard === this) activeCard = null;
     }
   }
 
-  // --- Paginated Collection Controller (12 cards/page = 4 rows x 3 cols) ---
+  // Duration, scene search and pagination
   function mountCollection(sectionEl, entries, pageSize = 12) {
     const grid = sectionEl.querySelector('.video-grid');
     const nav = sectionEl.querySelector('.collection-pagination');
@@ -460,29 +532,14 @@
       return true;
     };
 
-    chips.forEach(chip => {
-      const sp = chip.querySelector('span');
-      if (!sp) return;
-      if (chip.dataset.dur) {
-        const count = entries.filter(x => matchesDur(x, chip.dataset.dur)).length;
-        sp.textContent = String(count);
-      } else if (chip.dataset.cat) {
-        const cat = chip.dataset.cat;
-        const count = cat === 'all' ? entries.length : entries.filter(x => x.category === cat).length;
-        sp.textContent = String(count);
-      }
-    });
-
-    const state = { cat: 'all', dur: 'all', search: '', page: 0 };
-    let activeCards = [];
+    const state = { dur: 'all', search: '', page: 0 };
 
     function filtered() {
       const q = state.search.trim().toLowerCase();
       return entries.filter(it => {
-        if (state.cat !== 'all' && it.category !== state.cat) return false;
-        if (state.dur !== 'all' && !matchesDur(it, state.dur)) return false;
+        if (!matchesDur(it, state.dur)) return false;
         if (q) {
-          const hay = `${it.id} ${it.dataset} ${it.category}`.toLowerCase();
+          const hay = `${categoryOf(it)} ${indexOfScene(it)} ${it.id} ${it.dataset}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -490,9 +547,8 @@
     }
 
     function render(scrollTop = false) {
-      if (activeCard && activeCards.includes(activeCard)) activeCard.release();
-      activeCards.forEach(c => c.release());
-      activeCards = [];
+      activeCard?.release();
+      if (entrance) for (const card of grid.children) entrance.unobserve(card);
 
       const list = filtered();
       const totalPages = Math.max(1, Math.ceil(list.length / pageSize));
@@ -501,10 +557,9 @@
       const start = state.page * pageSize;
       const slice = list.slice(start, start + pageSize);
 
-      const frag = document.createDocumentFragment();
-      activeCards = slice.map(it => new SceneCard(it));
-      activeCards.forEach(c => frag.append(c.root));
-      grid.replaceChildren(frag);
+      const cards = slice.map(it => new SceneCard(it).root);
+      grid.replaceChildren(...cards);
+      if (entrance) cards.forEach(card => entrance.observe(card));
       grid.setAttribute('aria-busy', 'false');
 
       if (!list.length) {
@@ -518,44 +573,53 @@
       if (totalPages <= 1) {
         nav.hidden = true;
       } else {
-        const prev = el('button', 'pagination-arrow', '←');
+        const prev = el('button', 'pagination-arrow');
+        prev.innerHTML = icon('next');
         prev.type = 'button';
         prev.disabled = state.page === 0;
         prev.setAttribute('aria-label', 'Previous page');
         prev.addEventListener('click', () => { state.page--; render(true); });
 
         const pagesWrap = el('div', 'pagination-pages');
+        // Keep both ends and a moving window around the selected page.
+        const first = Math.max(1, Math.min(state.page - 1, totalPages - 4));
+        const last = first + 2;
         for (let p = 0; p < totalPages; p++) {
+          if (p !== 0 && p !== totalPages - 1 && (p < first || p > last)) {
+            if (p === 1 || p === last + 1) {
+              const dots = el('span', '', '…');
+              dots.setAttribute('aria-hidden', 'true');
+              pagesWrap.append(dots);
+            }
+            continue;
+          }
           const btn = el('button', 'pagination-page', String(p + 1));
           btn.type = 'button';
           btn.setAttribute('aria-label', `Page ${p + 1}`);
-          btn.setAttribute('aria-current', p === state.page ? 'page' : 'false');
+          if (p === state.page) btn.setAttribute('aria-current', 'page');
           btn.addEventListener('click', () => { state.page = p; render(true); });
           pagesWrap.append(btn);
         }
 
-        const next = el('button', 'pagination-arrow', '→');
+        const next = el('button', 'pagination-arrow');
+        next.innerHTML = icon('next');
         next.type = 'button';
         next.disabled = state.page === totalPages - 1;
         next.setAttribute('aria-label', 'Next page');
         next.addEventListener('click', () => { state.page++; render(true); });
 
-        const status = el('span', 'pagination-status', `Page ${state.page + 1} of ${totalPages}`);
-        status.setAttribute('aria-live', 'polite');
-
-        nav.replaceChildren(prev, pagesWrap, next, status);
+        nav.replaceChildren(prev, pagesWrap, next);
         nav.hidden = false;
       }
 
       if (scrollTop) {
-        sectionEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        sectionEl.scrollIntoView({ block: 'start' });
       }
     }
 
     chips.forEach(chip => {
       chip.addEventListener('click', () => {
-        if (chip.dataset.dur) state.dur = chip.dataset.dur;
-        else if (chip.dataset.cat) state.cat = chip.dataset.cat;
+        state.dur = chip.dataset.dur;
         state.page = 0;
         chips.forEach(c => {
           const on = c === chip;
